@@ -49,6 +49,7 @@
     .qcard { border: 1px dashed #999; border-radius: 4mm; padding: 6mm; text-align: center; break-inside: avoid; }
     @page { size: A4 portrait; margin: 6mm; }
   }
+  .qcard .ar { display: inline-block; font-size: 13pt; font-weight: 700; color: #fff; background: #1F5D4B; border-radius: 3mm; padding: 1mm 4mm; margin-bottom: 2mm; }
   .qcard h3 { margin: 0; font-size: 22pt; } .qcard .s1 { font-size: 13pt; margin: 2mm 0; } .qcard .s2 { font-size: 9pt; color: #555; } .qcard svg { width: 55mm; height: 55mm; }
 </style>
 </head>
@@ -64,7 +65,7 @@
 
 <script src="../common/portal.js?v=1"></script>
 <script>
-var PAGE_VERSION = '2026-12-24c';
+var PAGE_VERSION = '2026-12-24d';
 var TITLE = 'ドリンク注文', APP = 'drink';
 var D = null, BUSY = false, TIMER = null, SHOW_DONE = false;
 var esc = Portal.esc, g = Portal.$;
@@ -139,7 +140,7 @@ function render() {
   if (D.isAdmin) {
     h += '<div class="sec"><h2>番号札の QR</h2><div class="box">' + (D.orderUrl ? '<div class="meta">番号札ごとの QR を A4 に印刷します(切り取って札に貼る)。QR を撮って持ち帰られても、初めての注文はスタッフの承認が要ります</div>' +
       '<div class="btns"><button class="p-btn p-solid" id="printQr">QR を印刷する</button></div>' +
-      D.cards.map(function (c) { return '<div class="mi"><span>番号札' + esc(c.no) + (c.area ? '(' + esc(c.area) + ')' : '') + (c.on ? '' : '　止めています') + '</span><button class="p-btn" data-a="newkey" data-card="' + esc(c.no) + '">QR を作り直す</button></div>'; }).join('')
+      D.cards.map(function (c) { return '<div class="mi"><span>' + (c.area ? esc(c.area) + 'エリア　' : '<span class="late">エリア未設定　</span>') + '番号札' + esc(c.no) + (c.on ? '' : '　止めています') + '</span><button class="p-btn" data-a="newkey" data-card="' + esc(c.no) + '">QR を作り直す</button></div>'; }).join('')
       : '<div class="meta">管理簿の「設定」に「注文の画面のURL」を入れると、ここで QR を印刷できます</div>') + '</div></div>';
   }
   g('main').innerHTML = h;
@@ -181,9 +182,10 @@ function bind() {
 function printQr() {
   var go = function () {
     var base = D.orderUrl + (D.orderUrl.indexOf('?') === -1 ? '?' : '&') + 'c=';
-    g('printArea').innerHTML = D.cards.filter(function (c) { return c.on; }).map(function (c) {
+    var list = D.cards.filter(function (c) { return c.on; }).sort(function (a, b) { return String(a.area).localeCompare(String(b.area), 'ja') || Number(a.no) - Number(b.no); });
+    g('printArea').innerHTML = list.map(function (c) {
       var q = qrcode(0, 'M'); q.addData(base + c.key); q.make();
-      return '<div class="qcard"><h3>番号札 ' + esc(c.no) + '</h3><div class="s1">ドリンクのご注文はこちら</div>' + q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) +
+      return '<div class="qcard">' + (c.area ? '<div class="ar">' + esc(c.area) + 'エリア</div>' : '') + '<h3>番号札 ' + esc(c.no) + '</h3><div class="s1">ドリンクのご注文はこちら</div>' + q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) +
         '<div class="s2">スマホのカメラで読み取ってください<br>Sauna Base SHIFUKU　プライベートエリア</div></div>';
     }).join('');
     setTimeout(function () { window.print(); }, 200);

@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ドリンク注文</title>
+<!-- 守り：通信できる先を Google Apps Script だけに。番号札の QR を描く部品だけ cdnjs から読む -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="../common/style.css?v=1">
+<!--
+  ★ このファイルは「スタッフの対応の画面」です(GitHub 用。Cloudflare には置かない)
+  置き場所：GitHub の drinkorder フォルダの index.html(ポータルと同じサイト)
+  ツール一覧：ツールID drinkorder、URL drinkorder/、API＝SHIFUKU業務支援Bot の URL、社員・アルバイトに ○
+  番号札の QR の印刷・作り直しは社員(または drinkorder_admin)だけ
+-->
+<style>
+  .sec { margin-top: 14px; }
+  .sec > h2 { margin: 0 0 8px; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+  .cnt { display: inline-block; min-width: 26px; padding: 0 8px; border-radius: 999px; background: #EEF0F2; font-size: 14px; text-align: center; }
+  .cnt.hot { background: #B42318; color: #fff; }
+  .box { background: #fff; border: 1px solid var(--p-line, #DCE1E6); border-radius: 14px; padding: 12px 14px; margin-top: 8px; }
+  .box.pend { border: 2px solid #B42318; background: #FFF6F5; }
+  .box.wait { border-color: #E5B84B; background: #FFFBEF; }
+  .box.done { opacity: .6; }
+  .row1 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .row1 b { font-size: 17px; }
+  .what { font-size: 16px; margin-top: 4px; }
+  .meta { font-size: 13px; color: var(--p-muted, #646B73); }
+  .warn { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: #FDECEA; color: #B42318; font-weight: 700; font-size: 14px; }
+  .al { display: inline-block; background: #FFF3D6; color: #8A5A00; border-radius: 6px; padding: 0 6px; font-size: 13px; font-weight: 700; }
+  .btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .btns .p-btn { flex: 1; min-width: 120px; }
+  .p-btn.red { border-color: #B42318; color: #B42318; }
+  .late { color: #B42318; font-weight: 700; }
+  .note1 { margin-top: 4px; padding: 4px 8px; border-radius: 6px; background: #FFF3D6; color: #6B4600; font-size: 13px; }
+  .paid { color: #1F5D4B; font-weight: 700; font-size: 13px; }
+  select.slot { font-size: 15px; padding: 8px; border: 1px solid #B9C0C8; border-radius: 8px; width: 100%; margin-top: 8px; }
+  table.acc { width: 100%; border-collapse: collapse; font-size: 15px; }
+  table.acc td, table.acc th { padding: 6px 4px; border-top: 1px solid #EEF0F2; text-align: left; }
+  table.acc td.r, table.acc th.r { text-align: right; }
+  .mi { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid #EEF0F2; }
+  .mi span { flex: 1; }
+  .mi.out span { color: #B42318; }
+  #printArea { display: none; }
+  @media print {
+    #app, .p-gate, #pGate { display: none !important; }
+    body { background: #fff !important; }
+    #printArea { display: grid !important; grid-template-columns: 1fr 1fr; gap: 8mm; padding: 4mm; }
+    .qcard { border: 1px dashed #999; border-radius: 4mm; padding: 6mm; text-align: center; break-inside: avoid; }
+    @page { size: A4 portrait; margin: 6mm; }
+  }
+  .qcard h3 { margin: 0; font-size: 22pt; } .qcard .s1 { font-size: 13pt; margin: 2mm 0; } .qcard .s2 { font-size: 9pt; color: #555; } .qcard svg { width: 55mm; height: 55mm; }
+</style>
+</head>
+<body>
+<div id="app" hidden>
+  <div class="p-wrap">
+    <div class="meta" id="top"></div>
+    <div id="main"></div>
+    <div class="p-ver" id="ver"></div>
+  </div>
+</div>
+<div id="printArea"></div>
+
+<script src="../common/portal.js?v=1"></script>
+<script>
+var PAGE_VERSION = '2026-12-24b';
+var TITLE = 'ドリンク注文', APP = 'drink';
+var D = null, BUSY = false, TIMER = null, SHOW_DONE = false;
+var esc = Portal.esc, g = Portal.$;
+var P = Portal.start({ tool: 'drinkorder', title: TITLE });
+if (P) load(true);
+
+function load(first) {
+  return P.call('dr.admin.get', {}, { app: APP, retry: true }).then(function (r) {
+    if (!r.ok) { if (first) Portal.gate(Portal.authMessage(r, TITLE), { back: true }); return; }
+    if (first) { Portal.showApp(); g('ver').textContent = Portal.timing(PAGE_VERSION); }
+    D = r; render(); poll();
+  }).catch(function (e) { if (first) Portal.gate('通信に失敗しました。\n電波の良いところで開き直してください。', { back: true, detail: e.message }); else poll(); });
+}
+function poll() { clearTimeout(TIMER); TIMER = setTimeout(function () { if (!BUSY && !document.hidden) load(); else poll(); }, 20000); }
+document.addEventListener('visibilitychange', function () { if (!document.hidden && D) load(); });
+
+function act(action, extra, confirmMsg) {
+  if (BUSY) return;
+  if (confirmMsg && !confirm(confirmMsg)) return;
+  BUSY = true; g('top').textContent = '送っています…';
+  P.call(action, extra, { app: APP }).then(function (r) {
+    BUSY = false;
+    if (!r.ok) { alert(r.error === 'AUTH' ? 'ログインし直してください' : (r.error || 'できませんでした')); render(); return; }
+    D = r; render(); poll();
+  }).catch(function () { BUSY = false; alert('通信に失敗しました。もう一度お試しください'); render(); });
+}
+
+function render() {
+  var pend = D.uses.filter(function (u) { return u.state === '承認待ち'; });
+  var open = D.orders.filter(function (o) { return o.state === '受付待ち' || o.state === '受付済み'; });
+  var done = D.orders.filter(function (o) { return o.state === 'お届け済み' || o.state === '取り消し'; });
+  var live = D.uses.filter(function (u) { return u.state === '利用中' && u.alive; });
+  document.title = (pend.length + open.filter(function (o) { return o.state === '受付待ち'; }).length ? '(' + (pend.length + open.filter(function (o) { return o.state === '受付待ち'; }).length) + ') ' : '') + TITLE;
+  g('top').textContent = D.now + ' 時点　20秒ごとに自動で新しくなります';
+  var h = '';
+  // 承認待ち
+  h += '<div class="sec"><h2>承認待ち <span class="cnt' + (pend.length ? ' hot' : '') + '">' + pend.length + '</span></h2>' + (pend.length ? pend.map(function (u) {
+    var os = D.orders.filter(function (o) { return o.use === u.id; });
+    return '<div class="box pend"><div class="row1"><b>番号札' + esc(u.card) + '　' + esc(u.area) + '　' + esc(u.name) + ' 様</b><span class="meta">' + esc(u.at) + ' の依頼</span></div>' +
+      (u.warn ? '<div class="warn">⚠ ' + esc(u.warn) + '</div>' : '') +
+      os.map(function (o) { return '<div class="what">' + esc(o.text) + '　' + yen(o.total) + '・' + esc(o.pay) + (o.alcohol ? '　<span class="al">🍺 お酒</span>' : '') + '</div>' + (o.notes || []).map(function (n) { return '<div class="note1">📌 ' + esc(n) + '</div>'; }).join(''); }).join('') +
+      '<div class="meta">予約の名前とエリアを確かめてから承認してください。承認すると、この注文の受付も同時に済みます</div>' +
+      (u.slots && u.slots.length ? '<select class="slot" id="slot_' + esc(u.id) + '">' + u.slots.map(function (o) { return '<option' + (o.rec ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select><div class="meta">ご利用の時間枠(★がおすすめ)。その枠の終わり＋15分まで、お客様のスマホから注文できます</div>'
+        : '<div class="meta">今日の時間枠がありません。承認から決まった時間(管理簿の設定)だけ注文できます</div>') +
+      '<div class="btns"><button class="p-btn p-solid" data-a="approve" data-use="' + esc(u.id) + '">承認して受け付ける</button><button class="p-btn red" data-a="reject" data-use="' + esc(u.id) + '">承認しない</button></div></div>';
+  }).join('') : '<div class="meta">ありません</div>') + '</div>';
+  // 注文
+  h += '<div class="sec"><h2>注文 <span class="cnt' + (open.some(function (o) { return o.state === '受付待ち'; }) ? ' hot' : '') + '">' + open.length + '</span></h2>' +
+    (open.length ? open.sort(function (a, b) { return (a.state === '受付待ち' ? 0 : 1) - (b.state === '受付待ち' ? 0 : 1) || Number(a.id) - Number(b.id); }).map(orderBox).join('') : '<div class="meta">届けるものはありません</div>') +
+    (done.length ? '<button class="p-btn" id="toggleDone" style="margin-top:8px;">' + (SHOW_DONE ? '済んだ注文を隠す' : '今日の済んだ注文を見る(' + done.length + ')') + '</button>' + (SHOW_DONE ? done.map(orderBox).join('') : '') : '') + '</div>';
+  // 利用中の札
+  h += '<div class="sec"><h2>利用中の番号札 <span class="cnt">' + live.length + '</span></h2>' + (live.length ? live.map(function (u) {
+    return '<div class="box"><div class="row1"><b>番号札' + esc(u.card) + '　' + esc(u.area) + '　' + esc(u.name) + ' 様</b><span class="meta">' + esc(u.start) + '〜' + esc(u.end) + '</span></div>' +
+      '<div class="meta">スマホ ' + u.devices + '台・注文 ' + u.count + '件・合計 ' + yen(u.total) + (u.ageOk ? '・年齢確認済み' : '') + '</div>' +
+      '<div class="btns">' + (u.ageOk ? '' : '<button class="p-btn" data-a="ageok" data-use="' + esc(u.id) + '">年齢確認済みにする</button>') +
+      '<button class="p-btn" data-a="extend" data-use="' + esc(u.id) + '" data-min="30">30分延長</button>' +
+      '<button class="p-btn red" data-a="end" data-use="' + esc(u.id) + '">利用を終える</button></div></div>';
+  }).join('') : '<div class="meta">ありません</div>') + '</div>';
+  // 今日の会計
+  var today = D.uses.filter(function (u) { return u.state !== '承認しない' && u.state !== '承認待ち'; });
+  h += '<div class="sec"><h2>今日の会計</h2><div class="box"><table class="acc"><tr><th>番号札</th><th>お名前</th><th class="r">件数</th><th class="r">合計</th><th class="r">支払い未確認</th></tr>' +
+    (today.length ? today.map(function (u) { return '<tr><td>' + esc(u.card) + '　' + esc(u.area) + '</td><td>' + esc(u.name) + (u.alive ? '' : ' <span class="meta">(終了)</span>') + '</td><td class="r">' + u.count + '</td><td class="r"><b>' + yen(u.total) + '</b></td><td class="r' + (u.unpaid ? ' late' : '') + '">' + (u.unpaid ? yen(u.unpaid) : '—') + '</td></tr>'; }).join('') :
+      '<tr><td colspan="5" class="meta">ありません</td></tr>') + '</table><div class="meta" style="margin-top:6px;">取り消した注文は合計に入りません。PayPay の支払いは、お届けのときにお客様の支払い済みの画面を見て「支払いを確認した」</div></div></div>';
+  // メニュー(品切れ)
+  var outs = D.menu.filter(function (m) { return m.soldout && !m.hidden; });
+  h += '<div class="sec"><details' + (outs.length ? ' open' : '') + '><summary style="cursor:pointer;font-size:18px;font-weight:700;">メニュー(品切れの切り替え)' + (outs.length ? '　<span class="late" style="font-size:14px;">品切れ中 ' + outs.length + '品</span>' : '') + '</summary><div class="box">' + D.menu.filter(function (m) { return !m.hidden; }).map(function (m) {
+    return '<div class="mi' + (m.soldout ? ' out' : '') + '"><span>' + esc(m.name) + '　' + yen(m.price) + (m.alcohol ? ' <span class="al">🍺</span>' : '') + (m.soldout ? '　品切れ中' : '') + '</span>' +
+      '<button class="p-btn" data-a="soldout" data-id="' + esc(m.id) + '" data-on="' + (m.soldout ? '' : '1') + '">' + (m.soldout ? '品切れを戻す' : '品切れにする') + '</button></div>';
+  }).join('') + '<div class="meta" style="margin-top:6px;">品の追加・値段・注意書きの変更は、管理簿の「メニュー」シートで</div></div></details></div>';
+  // 番号札の QR(社員だけ)
+  if (D.isAdmin) {
+    h += '<div class="sec"><h2>番号札の QR</h2><div class="box">' + (D.orderUrl ? '<div class="meta">番号札ごとの QR を A4 に印刷します(切り取って札に貼る)。QR を撮って持ち帰られても、初めての注文はスタッフの承認が要ります</div>' +
+      '<div class="btns"><button class="p-btn p-solid" id="printQr">QR を印刷する</button></div>' +
+      D.cards.map(function (c) { return '<div class="mi"><span>番号札' + esc(c.no) + (c.area ? '(' + esc(c.area) + ')' : '') + (c.on ? '' : '　止めています') + '</span><button class="p-btn" data-a="newkey" data-card="' + esc(c.no) + '">QR を作り直す</button></div>'; }).join('')
+      : '<div class="meta">管理簿の「設定」に「注文の画面のURL」を入れると、ここで QR を印刷できます</div>') + '</div></div>';
+  }
+  g('main').innerHTML = h;
+  bind();
+}
+function orderBox(o) {
+  var cls = o.state === '受付待ち' ? ' wait' : (o.state === 'お届け済み' || o.state === '取り消し') ? ' done' : '';
+  return '<div class="box' + cls + '"><div class="row1"><b>No.' + esc(o.id) + '　番号札' + esc(o.card) + '　' + esc(o.area) + '　' + esc(o.name) + ' 様</b>' +
+    '<span class="meta' + (o.state === '受付待ち' && o.min >= 10 ? ' late' : '') + '">' + esc(o.at) + (o.state === '受付待ち' || o.state === '受付済み' ? '(' + o.min + '分)' : '') + '　' + esc(o.state) + '</span></div>' +
+    '<div class="what">' + esc(o.text) + '　' + yen(o.total) + '・' + esc(o.pay) + (o.alcohol ? '　<span class="al">🍺 お酒：年齢を確かめる</span>' : '') + (o.state !== '取り消し' ? (o.paid ? '　<span class="paid">✓ 支払い確認済み</span>' : '　<span class="late">支払い未確認</span>') : '') + '</div>' +
+    (o.notes || []).map(function (n) { return '<div class="note1">📌 ' + esc(n) + '</div>'; }).join('') +
+    (o.state === '取り消し' ? '<div class="meta">取り消し：' + esc(o.reason) + '</div>' : o.state === 'お届け済み' ? '<div class="meta">' + esc(o.doneAt) + ' お届け' + (o.by ? '(' + esc(o.by) + ')' : '') + '</div>' : '') +
+    (o.state === '受付待ち' || o.state === '受付済み' ? '<div class="btns">' + (o.state === '受付待ち' ? '<button class="p-btn" data-a="accept" data-order="' + esc(o.id) + '">受け付けた</button>' : '') +
+      '<button class="p-btn p-solid" data-a="deliver" data-order="' + esc(o.id) + '">お届け済み</button>' + (o.paid ? '' : '<button class="p-btn" data-a="paid" data-order="' + esc(o.id) + '">支払いを確認した</button>') +
+      '<button class="p-btn red" data-a="cancel" data-order="' + esc(o.id) + '">取り消し</button></div>' : (o.state === 'お届け済み' && !o.paid ? '<div class="btns"><button class="p-btn" data-a="paid" data-order="' + esc(o.id) + '">支払いを確認した</button></div>' : '')) + '</div>';
+}
+function yen(n) { return Number(n || 0).toLocaleString('ja-JP') + '円'; }
+function bind() {
+  Array.prototype.forEach.call(document.querySelectorAll('[data-a]'), function (b) {
+    b.onclick = function () {
+      var a = b.getAttribute('data-a'), u = b.getAttribute('data-use'), o = b.getAttribute('data-order');
+      if (a === 'approve') { var sel = g('slot_' + u); act('dr.admin.approve', { use: u, slot: sel ? sel.value : '' }); }
+      else if (a === 'reject') act('dr.admin.reject', { use: u }, 'この依頼を「承認しない」にします。お客様の画面には「確認できませんでした。スタッフにお声がけください」と出ます。よろしいですか？');
+      else if (a === 'accept') act('dr.admin.accept', { order: o });
+      else if (a === 'deliver') act('dr.admin.deliver', { order: o });
+      else if (a === 'paid') act('dr.admin.paid', { order: o });
+      else if (a === 'cancel') { var why = prompt('取り消す理由(お客様が頼んでいない・品切れ など)', ''); if (why !== null) act('dr.admin.cancel', { order: o, reason: why }); }
+      else if (a === 'ageok') act('dr.admin.ageok', { use: u });
+      else if (a === 'extend') act('dr.admin.extend', { use: u, min: Number(b.getAttribute('data-min')) }, '30分延長します。よろしいですか？');
+      else if (a === 'end') act('dr.admin.end', { use: u }, 'この番号札の利用を終えます。お客様のスマホからは注文できなくなります。よろしいですか？');
+      else if (a === 'soldout') act('dr.admin.soldout', { id: b.getAttribute('data-id'), on: !!b.getAttribute('data-on') });
+      else if (a === 'newkey') act('dr.admin.newkey', { card: b.getAttribute('data-card') }, '番号札' + b.getAttribute('data-card') + 'の QR を作り直します。前の QR は使えなくなるので、新しい QR を印刷して貼り替えてください。よろしいですか？');
+    };
+  });
+  if (g('toggleDone')) g('toggleDone').onclick = function () { SHOW_DONE = !SHOW_DONE; render(); };
+  if (g('printQr')) g('printQr').onclick = printQr;
+}
+// 番号札の QR を A4 に(QR の部品は、押したときだけ読む)
+function printQr() {
+  var go = function () {
+    var base = D.orderUrl + (D.orderUrl.indexOf('?') === -1 ? '?' : '&') + 'c=';
+    g('printArea').innerHTML = D.cards.filter(function (c) { return c.on; }).map(function (c) {
+      var q = qrcode(0, 'M'); q.addData(base + c.key); q.make();
+      return '<div class="qcard"><h3>番号札 ' + esc(c.no) + '</h3><div class="s1">ドリンクのご注文はこちら</div>' + q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) +
+        '<div class="s2">スマホのカメラで読み取ってください<br>Sauna Base SHIFUKU　プライベートエリア</div></div>';
+    }).join('');
+    setTimeout(function () { window.print(); }, 200);
+  };
+  if (window.qrcode) return go();
+  var s = document.createElement('script');
+  s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
+  s.onload = go; s.onerror = function () { alert('QR を描く部品を読めませんでした。電波の良いところで、もう一度お試しください'); };
+  document.head.appendChild(s);
+}
+</script>
+</body>
+</html>

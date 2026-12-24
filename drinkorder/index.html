@@ -35,7 +35,6 @@
   .late { color: #B42318; font-weight: 700; }
   .note1 { margin-top: 4px; padding: 4px 8px; border-radius: 6px; background: #FFF3D6; color: #6B4600; font-size: 13px; }
   .paid { color: #1F5D4B; font-weight: 700; font-size: 13px; }
-  select.slot { font-size: 15px; padding: 8px; border: 1px solid #B9C0C8; border-radius: 8px; width: 100%; margin-top: 8px; }
   table.acc { width: 100%; border-collapse: collapse; font-size: 15px; }
   table.acc td, table.acc th { padding: 6px 4px; border-top: 1px solid #EEF0F2; text-align: left; }
   table.acc td.r, table.acc th.r { text-align: right; }
@@ -65,7 +64,7 @@
 
 <script src="../common/portal.js?v=1"></script>
 <script>
-var PAGE_VERSION = '2026-12-24b';
+var PAGE_VERSION = '2026-12-24c';
 var TITLE = 'ドリンク注文', APP = 'drink';
 var D = null, BUSY = false, TIMER = null, SHOW_DONE = false;
 var esc = Portal.esc, g = Portal.$;
@@ -101,6 +100,8 @@ function render() {
   document.title = (pend.length + open.filter(function (o) { return o.state === '受付待ち'; }).length ? '(' + (pend.length + open.filter(function (o) { return o.state === '受付待ち'; }).length) + ') ' : '') + TITLE;
   g('top').textContent = D.now + ' 時点　20秒ごとに自動で新しくなります';
   var h = '';
+  if (D.notifyErr) h += '<div class="warn" style="margin-top:10px;">⚠ LINE WORKS に知らせを送れませんでした：' + esc(D.notifyErr) + '<br><span style="font-weight:400;">Bot のエディタで testDrinkNotify を実行して確かめてください</span></div>';
+  if (D.mode === 'お試し') h += '<div class="meta" style="margin-top:8px;padding:6px 10px;background:#FFF8E6;border-radius:8px;">いまは配信モード「お試し」です。知らせは専用グループではなく、共通設定の「お試し配信先」に届きます</div>';
   // 承認待ち
   h += '<div class="sec"><h2>承認待ち <span class="cnt' + (pend.length ? ' hot' : '') + '">' + pend.length + '</span></h2>' + (pend.length ? pend.map(function (u) {
     var os = D.orders.filter(function (o) { return o.use === u.id; });
@@ -108,8 +109,7 @@ function render() {
       (u.warn ? '<div class="warn">⚠ ' + esc(u.warn) + '</div>' : '') +
       os.map(function (o) { return '<div class="what">' + esc(o.text) + '　' + yen(o.total) + '・' + esc(o.pay) + (o.alcohol ? '　<span class="al">🍺 お酒</span>' : '') + '</div>' + (o.notes || []).map(function (n) { return '<div class="note1">📌 ' + esc(n) + '</div>'; }).join(''); }).join('') +
       '<div class="meta">予約の名前とエリアを確かめてから承認してください。承認すると、この注文の受付も同時に済みます</div>' +
-      (u.slots && u.slots.length ? '<select class="slot" id="slot_' + esc(u.id) + '">' + u.slots.map(function (o) { return '<option' + (o.rec ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select><div class="meta">ご利用の時間枠(★がおすすめ)。その枠の終わり＋15分まで、お客様のスマホから注文できます</div>'
-        : '<div class="meta">今日の時間枠がありません。承認から決まった時間(管理簿の設定)だけ注文できます</div>') +
+      '<div class="meta" style="margin-top:4px;">ご利用の枠：<b>' + (u.slot ? esc(u.slot) : 'いまの時刻に合う枠なし(承認から決まった時間)') + '</b>(自動)。この枠の終わり＋15分まで、お客様のスマホから注文できます</div>' +
       '<div class="btns"><button class="p-btn p-solid" data-a="approve" data-use="' + esc(u.id) + '">承認して受け付ける</button><button class="p-btn red" data-a="reject" data-use="' + esc(u.id) + '">承認しない</button></div></div>';
   }).join('') : '<div class="meta">ありません</div>') + '</div>';
   // 注文
@@ -149,7 +149,7 @@ function orderBox(o) {
   var cls = o.state === '受付待ち' ? ' wait' : (o.state === 'お届け済み' || o.state === '取り消し') ? ' done' : '';
   return '<div class="box' + cls + '"><div class="row1"><b>No.' + esc(o.id) + '　番号札' + esc(o.card) + '　' + esc(o.area) + '　' + esc(o.name) + ' 様</b>' +
     '<span class="meta' + (o.state === '受付待ち' && o.min >= 10 ? ' late' : '') + '">' + esc(o.at) + (o.state === '受付待ち' || o.state === '受付済み' ? '(' + o.min + '分)' : '') + '　' + esc(o.state) + '</span></div>' +
-    '<div class="what">' + esc(o.text) + '　' + yen(o.total) + '・' + esc(o.pay) + (o.alcohol ? '　<span class="al">🍺 お酒：年齢を確かめる</span>' : '') + (o.state !== '取り消し' ? (o.paid ? '　<span class="paid">✓ 支払い確認済み</span>' : '　<span class="late">支払い未確認</span>') : '') + '</div>' +
+    '<div class="what">' + esc(o.text) + '　' + yen(o.total) + '・' + esc(o.pay) + (o.alcohol ? '　<span class="al">🍺 お酒：年齢を確かめる</span>' : '') + (o.state !== '取り消し' ? (o.paid ? '　<span class="paid">✓ 支払い確認済み</span>' : '　<span class="late">支払い未確認' + (o.paidSelf ? '(お客様は支払い済みと申告)' : '') + '</span>') : '') + '</div>' +
     (o.notes || []).map(function (n) { return '<div class="note1">📌 ' + esc(n) + '</div>'; }).join('') +
     (o.state === '取り消し' ? '<div class="meta">取り消し：' + esc(o.reason) + '</div>' : o.state === 'お届け済み' ? '<div class="meta">' + esc(o.doneAt) + ' お届け' + (o.by ? '(' + esc(o.by) + ')' : '') + '</div>' : '') +
     (o.state === '受付待ち' || o.state === '受付済み' ? '<div class="btns">' + (o.state === '受付待ち' ? '<button class="p-btn" data-a="accept" data-order="' + esc(o.id) + '">受け付けた</button>' : '') +
@@ -161,7 +161,7 @@ function bind() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-a]'), function (b) {
     b.onclick = function () {
       var a = b.getAttribute('data-a'), u = b.getAttribute('data-use'), o = b.getAttribute('data-order');
-      if (a === 'approve') { var sel = g('slot_' + u); act('dr.admin.approve', { use: u, slot: sel ? sel.value : '' }); }
+      if (a === 'approve') act('dr.admin.approve', { use: u });
       else if (a === 'reject') act('dr.admin.reject', { use: u }, 'この依頼を「承認しない」にします。お客様の画面には「確認できませんでした。スタッフにお声がけください」と出ます。よろしいですか？');
       else if (a === 'accept') act('dr.admin.accept', { order: o });
       else if (a === 'deliver') act('dr.admin.deliver', { order: o });

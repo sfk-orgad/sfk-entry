@@ -1,5 +1,5 @@
 // calendar/print.js
-// シフトカレンダーの印刷(2026-12-15)：「自分」＝その月の自分のシフトの一覧(A4縦)／「全体」＝選んでいる店舗のスタッフ×日付の表(A4横)
+// シフトカレンダーの印刷(2026-12-15。2026-12-27 全体の表をあいうえお順に)：「自分」＝その月の自分のシフトの一覧(A4縦)／「全体」＝選んでいる店舗のスタッフ×日付の表(A4横)
 //   index.html の一番下(</body> の直前)で読む：<script src="print.js?v=1"></script>
 //   スマホでも「印刷」から PDF に保存できる。画面のデータ(C)をそのまま使う(新しく取りに行かない)
 (function () {
@@ -67,8 +67,11 @@
     if (!C || !TSTORE) return;
     var list = C.team.filter(function (t) { return t[1] === TSTORE; });
     var names = []; list.forEach(function (t) { if (names.indexOf(t[4]) === -1) names.push(t[4]); });
-    names.sort(function (a, b) { return a.localeCompare(b, 'ja'); });
     ((C.members || {})[TSTORE] || []).forEach(function (nm) { if (names.indexOf(nm) === -1) names.push(nm); }); // シフトが無い人も(2026-12-18)
+    // あいうえお順(StaffMaster の「ふりがな」。画面の表と同じ。ふりがなが空の人は、名前のまま うしろに)(2026-12-27)
+    //   印刷は店に貼ることもあるので、自分を一番上にはしない
+    var kana = C.kana || {}, yomi = function (n) { return kana[n] || ('\uFFFF' + n); };
+    names.sort(function (a, b) { return yomi(a).localeCompare(yomi(b), 'ja'); });
     var nmW = 22, cntW = 8, dayW = (285 - nmW - cntW) / C.days.length;
     var h = '<h1>' + esc(C.label) + '　' + esc(storeName(TSTORE)) + '　シフト表</h1><div class="meta"><span>公開されたシフト</span><span>出力：' + stamp() + '</span></div>' +
       '<table class="all"><colgroup><col style="width:' + nmW + 'mm">' + C.days.map(function () { return '<col style="width:' + dayW.toFixed(2) + 'mm">'; }).join('') + '<col style="width:' + cntW + 'mm"></colgroup>' +
